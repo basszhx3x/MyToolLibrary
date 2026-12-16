@@ -172,13 +172,16 @@ open class ChimpionCommonViewController: UIViewController {
     /// 等价于 QMUI 的 shouldHideKeyboardWhenTouchInView:，子类重写并返回 true 可在点击空白时收起键盘。
     @objc open func shouldHideKeyboardWhenTouch(in view: UIView?) -> Bool { false }
 
+    /// 独立的手势 delegate（不让本类遵循 UIGestureRecognizerDelegate，避免与子类显式遵循该协议冲突）
+    private lazy var hideKeyboardGestureDelegate = HideKeyboardGestureDelegate()
+
     private func setupHideKeyboardIfNeeded() {
         // 仅当子类重写了 shouldHideKeyboardWhenTouch(in:) 时才添加手势（与 QMUI 行为一致）
         let selector = #selector(shouldHideKeyboardWhenTouch(in:))
         guard Self.hasOverride(selector, of: ChimpionCommonViewController.self) else { return }
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleHideKeyboardTap(_:)))
         tap.cancelsTouchesInView = false
-        tap.delegate = self
+        tap.delegate = hideKeyboardGestureDelegate
         view.addGestureRecognizer(tap)
     }
 
@@ -201,10 +204,12 @@ open class ChimpionCommonViewController: UIViewController {
     }
 }
 
-// MARK: - UIGestureRecognizerDelegate
+// MARK: - 收键盘手势的独立 delegate
 
-extension ChimpionCommonViewController: UIGestureRecognizerDelegate {
-    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+/// 独立对象，避免让 ChimpionCommonViewController 遵循 UIGestureRecognizerDelegate
+/// 而与显式遵循该协议的子类产生 “Redundant conformance” 冲突。
+private final class HideKeyboardGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         true
     }
 }
