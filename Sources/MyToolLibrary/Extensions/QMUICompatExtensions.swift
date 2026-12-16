@@ -317,4 +317,196 @@ extension UITableViewCell {
         }
     }
 }
+// MARK: - UINavigationItem（获取所在导航栏）
+
+public extension UINavigationItem {
+    /// 等价于 QMUI 的 qmui_navigationBar：
+    /// 不使用 QMUI 的私有 navigationBar 方法，改为在可见窗口的视图层级中查找 items 包含 self 的 UINavigationBar。
+    var chimpion_navigationBar: UINavigationBar? {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                if let navigationBar = Self.chimpion_findNavigationBar(in: window, containing: self) {
+                    return navigationBar
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func chimpion_findNavigationBar(in view: UIView, containing item: UINavigationItem) -> UINavigationBar? {
+        if let navigationBar = view as? UINavigationBar,
+           navigationBar.items?.contains(where: { $0 === item }) == true {
+            return navigationBar
+        }
+        for subview in view.subviews {
+            if let result = chimpion_findNavigationBar(in: subview, containing: item) {
+                return result
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - UISearchBar（背景视图 / 右侧自定义视图）
+
+private final class ChimpionEdgeInsetsBox {
+    let insets: UIEdgeInsets
+    init(_ insets: UIEdgeInsets) {
+        self.insets = insets
+    }
+}
+
+private final class ChimpionRightPaddingView: UIView {
+    var width: CGFloat = 0 {
+        didSet { frame.size.width = width }
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        CGSize(width: width, height: size.height)
+    }
+}
+
+public extension UISearchBar {
+    private static var rightAccessoryViewKey: UInt8 = 0
+    private static var rightAccessoryMarginsKey: UInt8 = 0
+
+    /// 等价于 QMUI 的 qmui_backgroundView：
+    /// 不使用私有 _backgroundView 方法，而是在子视图里按类型名查找系统的搜索框背景视图（UISearchBarBackground）。
+    var chimpion_backgroundView: UIView? {
+        Self.chimpion_findBackgroundView(in: self)
+    }
+
+    /// 等价于 QMUI 的 qmui_rightAccessoryView：
+    /// 在搜索框右侧显示自定义视图。视图会被添加到 searchTextField 的父视图上（与 QMUI 行为一致），
+    /// 若业务未给该视图添加 Auto Layout 约束，则会在搜索栏布局时自动贴右、垂直居中摆放。
+    var chimpion_rightAccessoryView: UIView? {
+        get {
+            objc_getAssociatedObject(self, &UISearchBar.rightAccessoryViewKey) as? UIView
+        }
+        set {
+            let oldView = chimpion_rightAccessoryView
+            if oldView !== newValue {
+                oldView?.removeFromSuperview()
+            }
+            objc_setAssociatedObject(self, &UISearchBar.rightAccessoryViewKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            guard let newValue else {
+                setNeedsLayout()
+                return
+            }
+            let container = searchTextField.superview ?? self
+            container.addSubview(newValue)
+            newValue.sizeToFit()
+            UISearchBar.chimpion_installAccessoryLayoutSwizzleIfNeeded()
+            setNeedsLayout()
+            chimpion_updateTextFieldRightPadding()
+        }
+    }
+
+    /// 等价于 QMUI 的 qmui_rightAccessoryViewMargins：
+    /// 调整右侧自定义视图的布局，默认 UIEdgeInsets.zero。水平方向（left + right）同时作为输入框右侧预留的间距。
+    var chimpion_rightAccessoryViewMargins: UIEdgeInsets {
+        get {
+            (objc_getAssociatedObject(self, &UISearchBar.rightAccessoryMarginsKey) as? ChimpionEdgeInsetsBox)?.insets ?? .zero
+        }
+        set {
+            objc_setAssociatedObject(self, &UISearchBar.rightAccessoryMarginsKey, ChimpionEdgeInsetsBox(newValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            UISearchBar.chimpion_installAccessoryLayoutSwizzleIfNeeded()
+            setNeedsLayout()
+            chimpion_updateTextFieldRightPadding()
+        }
+    }
+
+    private static func chimpion_findBackgroundView(in searchBar: UISearchBar) -> UIView? {
+        if let backgroundView = chimpion_findSubview(in: searchBar, where: { String(describing: type(of: $0)).contains("SearchBarBackground") }) {
+            return backgroundView
+        }
+        if let backgroundView = chimpion_findSubview(in: searchBar, where: { String(describing: type(of: $0)).contains("Background") }) {
+            return backgroundView
+        }
+        return searchBar.subviews.first(where: { $0 is UIImageView })
+    }
+
+    private static func chimpion_findSubview(in view: UIView, where predicate: (UIView) -> Bool) -> UIView? {
+        for subview in view.subviews {
+            if predicate(subview) { return subview }
+            if let result = chimpion_findSubview(in: subview, where: predicate) {
+                return result
+            }
+        }
+        return nil
+    }
+}
+
+extension UISearchBar {
+    private static var accessoryLayoutSwizzled = false
+
+    static func chimpion_installAccessoryLayoutSwizzleIfNeeded() {
+        guard !accessoryLayoutSwizzled else { return }
+        accessoryLayoutSwizzled = true
+        let originalSelector = NSSelectorFromString("layoutSubviews")
+        let swizzledSelector = #selector(UISearchBar.chimpion_layoutSubviewsForRightAccessory)
+        guard let originalMethod = class_getInstanceMethod(UISearchBar.self, originalSelector),
+              let swizzledMethod = class_getInstanceMethod(UISearchBar.self, swizzledSelector)
+        else { return }
+        method_exchangeImplementations(originalMethod, swizzledMethod)
+    }
+
+    @objc private func chimpion_layoutSubviewsForRightAccessory() {
+        // 方法交换后，此次调用即系统原始 layoutSubviews
+        chimpion_layoutSubviewsForRightAccessory()
+        chimpion_layoutRightAccessoryIfNeeded()
+        chimpion_updateTextFieldRightPadding()
+    }
+
+    private func chimpion_layoutRightAccessoryIfNeeded() {
+        guard let accessory = chimpion_rightAccessoryView, let container = accessory.superview else { return }
+        // 业务已使用 Auto Layout 约束定位时，交由约束系统布局，不覆盖 frame
+        guard accessory.translatesAutoresizingMaskIntoConstraints else { return }
+        var size = accessory.bounds.size
+        if size.width <= 0 || size.height <= 0 {
+            accessory.sizeToFit()
+            size = accessory.bounds.size
+        }
+        if size.width <= 0 || size.height <= 0 {
+            size = accessory.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        }
+        let margins = chimpion_rightAccessoryViewMargins
+        let textFieldFrame: CGRect
+        if searchTextField.superview === container {
+            textFieldFrame = searchTextField.frame
+        } else {
+            textFieldFrame = container.convert(searchTextField.bounds, from: searchTextField)
+        }
+        let originX = container.bounds.width - margins.right - size.width
+        let originY = textFieldFrame.midY - size.height / 2 + margins.top - margins.bottom
+        let targetFrame = CGRect(x: originX, y: originY, width: size.width, height: size.height)
+        if accessory.frame != targetFrame {
+            accessory.frame = targetFrame
+        }
+    }
+
+    private func chimpion_updateTextFieldRightPadding() {
+        guard let accessory = chimpion_rightAccessoryView else { return }
+        var accessoryWidth = accessory.bounds.width
+        if accessoryWidth <= 0 {
+            accessoryWidth = accessory.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+        }
+        let margins = chimpion_rightAccessoryViewMargins
+        let totalWidth = accessoryWidth + margins.left + margins.right
+        let textField = searchTextField
+        if let spacer = textField.rightView as? ChimpionRightPaddingView {
+            if spacer.width != totalWidth {
+                spacer.width = totalWidth
+                textField.setNeedsLayout()
+            }
+        } else {
+            let spacer = ChimpionRightPaddingView()
+            spacer.backgroundColor = .clear
+            spacer.width = totalWidth
+            spacer.frame = CGRect(x: 0, y: 0, width: totalWidth, height: 1)
+            textField.rightView = spacer
+            textField.rightViewMode = .always
+        }
+    }
+}
 #endif
