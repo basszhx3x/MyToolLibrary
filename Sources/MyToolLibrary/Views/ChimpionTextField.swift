@@ -29,7 +29,10 @@ import UIKit
 /// 2. 自定义文字 padding（textInsets）及 clearButton 位置微调；
 /// 3. 限制输入最大长度（maximumTextLength，支持非 ASCII 字符按 2 计）。
 /// 4. 通过代码修改 text / attributedText 时自动派发 editingChanged 与通知；
-/// 5. 修复中文输入超宽后删除文字下掉的系统问题（与 QMUI 一致）。
+/// 5. 同时适配 iOS 26 起新增的 `textField(_:shouldChangeCharactersInRanges:replacementString:)` 代理接口。
+///
+/// - Note: 原 QMUI 为修复 iOS 10 中文输入超宽后删除文字下掉问题而接管内部 UIScrollView delegate 的逻辑，
+///   系统在 iOS 11+ 已修复；本组件最低支持 iOS 15，故不再保留该内部实现依赖。
 ///
 /// - Note: 显式指定 ObjC 类名，方便在 XIB / Storyboard 中使用。
 @objc(ChimpionTextField)
@@ -152,15 +155,6 @@ open class ChimpionTextField: UITextField {
 
     // MARK: - Layout
 
-    open override func layoutSubviews() {
-        super.layoutSubviews()
-
-        // 与 QMUI 一致：修复系统 UITextField 输入中文超过宽度后删除文字下掉的 bug，
-        // 仅当内部 scrollView 尚无 delegate 时接管。
-        guard let scrollView = subviews.first as? UIScrollView, scrollView.delegate == nil else { return }
-        scrollView.delegate = proxy
-    }
-
     open override func textRect(forBounds bounds: CGRect) -> CGRect {
         super.textRect(forBounds: bounds.inset(by: textInsets))
     }
@@ -277,8 +271,13 @@ open class ChimpionTextField: UITextField {
 // MARK: - Proxy
 
 /// 内部代理：作为 ChimpionTextField 的系统 delegate，负责 maximumTextLength 拦截，
-/// 其余未实现的 UITextFieldDelegate / UIScrollViewDelegate 方法转发给业务 delegate。
-private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate, UIScrollViewDelegate {
+/// 其余未实现的 UITextFieldDelegate 方法转发给业务 delegate。
+///
+/// iOS 版本适配说明：
+/// - iOS 15 ~ 18：系统调用 `textField(_:shouldChangeCharactersIn:replacementString:)`；
+/// - iOS 26+：系统改用新的多区间接口 `textField(_:shouldChangeCharactersInRanges:replacementString:)`（旧接口已被标记弃用）。
+///   单区间时直接复用单区间逻辑；多区间时按总删除长度计算并合并处理。
+private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate {
 
     weak var textField: ChimpionTextField?
     weak var userDelegate: UITextFieldDelegate?
@@ -305,11 +304,30 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate,
         return nil
     }
 
-    // MARK: UITextFieldDelegate
+    // MARK: UITextFieldDelegate (iOS 15 ~ 18 及 iOS 26+ 的兼容入口)
 
+    /// iOS 26 SDK 起该方法标记为弃用（由 `textField(_:shouldChangeCharactersInRanges:replacementString:)` 取代），
+    /// 但 iOS 26 以下系统仍只会调用此方法，因此保留实现并复用同一套拦截逻辑。
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
         guard let field = self.textField ?? (textField as? ChimpionTextField) else { return true }
+        return handleShouldChangeCharacters(field: field, range: range, replacementString: string)
+    }
 
+    /// iOS 26+ 新接口：支持一次替换/删除多个区间（如多选区输入）。
+    @available(iOS 26.0, *)
+    func textField(_ textField: UITextField, shouldChangeCharactersInRanges ranges: [NSValue], replacementString string: String) -> Bool {
+        guard let field = self.textField ?? (textField as? ChimpionTextField) else { return true }
+        let nsRanges = ranges.map { $0.rangeValue }
+        if nsRanges.count == 1 {
+            // 单区间与旧接口行为完全一致，直接复用（保留 originalValue / didPreventTextChange 等回调语义与光标裁剪逻辑）
+            return handleShouldChangeCharacters(field: field, range: nsRanges[0], replacementString: string)
+        }
+        return handleShouldChangeCharacters(field: field, ranges: nsRanges, replacementString: string)
+    }
+
+    // MARK: Single range (iOS 15 ~ 18 主逻辑)
+
+    private func handleShouldChangeCharacters(field: ChimpionTextField, range: NSRange, replacementString string: String) -> Bool {
         if field.maximumTextLength < Int.max {
             // 中文输入法输入拼音过程中（markedTextRange 非 nil）不限制字数，改在 editingChanged 兜底截断
             if field.markedTextRange != nil {
@@ -331,7 +349,7 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate,
             }
 
             if string.isEmpty, range.length > 0 {
-                // 允许删除
+                // 允许删除，这段必须放在越界保护逻辑后面
                 return true
             }
 
@@ -373,6 +391,10 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate,
             }
         }
 
+        return askDelegateForSingleRangeChange(field: field, range: range, replacementString: string)
+    }
+
+    private func askDelegateForSingleRangeChange(field: ChimpionTextField, range: NSRange, replacementString string: String) -> Bool {
         if let result = chimpionDelegate?.textField?(
             field,
             shouldChangeCharactersIn: range,
@@ -384,20 +406,99 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate,
         return true
     }
 
-    // MARK: UIScrollViewDelegate (修复中文输入超宽后删除文字下掉)
+    // MARK: Multiple ranges (iOS 26+)
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard let field = textField, scrollView === field.subviews.first else { return }
-        var lineHeight: CGFloat = 0
-        if let style = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle {
-            lineHeight = style.minimumLineHeight
+    @available(iOS 26.0, *)
+    private func handleShouldChangeCharacters(field: ChimpionTextField, ranges: [NSRange], replacementString string: String) -> Bool {
+        let currentText = field.text ?? ""
+        let textLength = currentText.utf16.count
+
+        // 裁剪越界 range，避免后续字符串替换越界崩溃
+        let validRanges: [NSRange] = ranges.compactMap { range in
+            guard range.location != NSNotFound, range.location <= textLength else { return nil }
+            return NSRange(location: range.location, length: min(range.length, textLength - range.location))
         }
-        if lineHeight == 0, let font = field.defaultTextAttributes[.font] as? UIFont {
-            lineHeight = font.lineHeight
+        guard !validRanges.isEmpty else {
+            return askDelegateForMultipleRangesChange(field: field, ranges: [], replacementString: string)
         }
-        if scrollView.contentSize.height > ceil(lineHeight), scrollView.contentOffset.y < 0 {
-            scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: 0)
+
+        if field.maximumTextLength < Int.max {
+            // 中文输入法拼音输入过程中不限制字数，改在 editingChanged 兜底截断（与单区间逻辑一致）
+            if field.markedTextRange != nil {
+                return true
+            }
+
+            let deletedLength = validRanges.reduce(0) { partial, range in
+                partial + (field.shouldCountingNonASCIICharacterAsTwo
+                    ? (currentText as NSString).substring(with: range).chimpion_lengthWhenCountingNonASCIICharacterAsTwo
+                    : range.length)
+            }
+            let currentLength = field.length(of: currentText)
+            let resultLength = currentLength - deletedLength + field.length(of: string)
+
+            if resultLength > field.maximumTextLength {
+                // 系统最终会用 replacementString 替换其中一个区间并删除其余区间，这里按同一规则截断
+                let allowedLength = field.maximumTextLength - (currentLength - deletedLength)
+                var allowedText = ""
+                if allowedLength > 0 {
+                    if field.length(of: string) > allowedLength {
+                        let cropped = string.chimpion_substringAvoidBreakingUpCharacterSequences(
+                            withRange: NSRange(location: 0, length: allowedLength),
+                            lessValue: true,
+                            countingNonASCIICharacterAsTwo: field.shouldCountingNonASCIICharacterAsTwo
+                        )
+                        if field.length(of: cropped) <= allowedLength {
+                            allowedText = cropped
+                        }
+                    } else {
+                        allowedText = string
+                    }
+                }
+
+                let shouldChange = askDelegateForMultipleRangesChange(field: field, ranges: validRanges, replacementString: allowedText)
+                if shouldChange {
+                    // 无法通过返回值把裁剪后的文本交还系统，按系统规则手动应用：删除全部区间后在首个区间位置插入
+                    let mutableText = NSMutableString(string: currentText)
+                    for range in validRanges.sorted(by: { $0.location > $1.location }) where NSMaxRange(range) <= mutableText.length {
+                        mutableText.deleteCharacters(in: range)
+                    }
+                    let insertLocation = min(validRanges[0].location, mutableText.length)
+                    mutableText.insert(allowedText, at: insertLocation)
+                    field.text = mutableText as String
+                    DispatchQueue.main.async { [weak field] in
+                        guard let field else { return }
+                        field.chimpionSelectedRange = NSRange(location: insertLocation + allowedText.utf16.count, length: 0)
+                    }
+                    if !field.shouldResponseToProgrammaticallyTextChanges {
+                        field.fireTextDidChangeEvent()
+                    }
+                }
+
+                chimpionDelegate?.textField?(field, didPreventTextChangeInRange: validRanges[0], replacementString: string)
+                return false
+            }
         }
+
+        return askDelegateForMultipleRangesChange(field: field, ranges: validRanges, replacementString: string)
+    }
+
+    @available(iOS 26.0, *)
+    private func askDelegateForMultipleRangesChange(field: ChimpionTextField, ranges: [NSRange], replacementString string: String) -> Bool {
+        // 优先询问业务是否实现了 iOS 26 新接口
+        let nsRanges = ranges.map { NSValue(range: $0) }
+        if let result = userDelegate?.textField?(field, shouldChangeCharactersInRanges: nsRanges, replacementString: string) {
+            return result
+        }
+        // 业务仍使用单区间回调时降级到首个区间询问
+        if let first = ranges.first, let result = chimpionDelegate?.textField?(
+            field,
+            shouldChangeCharactersIn: first,
+            replacementString: string,
+            originalValue: true
+        ) {
+            return result
+        }
+        return true
     }
 }
 #endif
