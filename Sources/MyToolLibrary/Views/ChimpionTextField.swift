@@ -393,8 +393,12 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate 
     }
 
     private func askDelegateForSingleRangeChange(field: ChimpionTextField, range: NSRange, replacementString string: String) -> Bool {
-        // 优先使用 QMUI 风格的 originalValue 回调
-        if let delegate = chimpionDelegate, delegate.responds(to: NSSelectorFromString("textField:shouldChangeCharactersInRange:replacementString:originalValue:")),
+        // 优先使用 QMUI 风格的 originalValue 回调。
+        // 注意：该方法是 Swift 协议中声明的，实际 selector 由参数标签生成
+        // （textField:shouldChangeCharactersIn:replacementString:originalValue:），
+        // 与系统 UITextFieldDelegate 的 shouldChangeCharactersInRange: 不同，必须用 #selector 获取。
+        let originalValueSelector = #selector(ChimpionTextFieldDelegate.textField(_:shouldChangeCharactersIn:replacementString:originalValue:))
+        if let delegate = chimpionDelegate, delegate.responds(to: originalValueSelector),
            let result = delegate.textField?(field, shouldChangeCharactersIn: range, replacementString: string, originalValue: true) {
             return result
         }
