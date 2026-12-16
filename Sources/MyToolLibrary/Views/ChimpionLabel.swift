@@ -77,6 +77,10 @@ open class ChimpionLabel: UILabel {
 
     // MARK: - 初始化
 
+    public convenience init() {
+        self.init(frame: .zero)
+    }
+
     public override init(frame: CGRect) {
         super.init(frame: frame)
         commonInit()
@@ -89,7 +93,6 @@ open class ChimpionLabel: UILabel {
 
     private func commonInit() {
         normalBackgroundColor = super.backgroundColor
-        isUserInteractionEnabled = true
     }
 
     // MARK: - 布局与绘制
