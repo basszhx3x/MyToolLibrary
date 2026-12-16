@@ -115,10 +115,6 @@ open class ChimpionLabel: UILabel {
         return sizeThatFits(CGSize(width: preferredWidth, height: CGFloat.greatestFiniteMagnitude))
     }
 
-    open override func textRect(forBounds bounds: CGRect, limitedToNumberOfLines numberOfLines: Int) -> CGRect {
-        super.textRect(forBounds: bounds.inset(by: contentEdgeInsets), limitedToNumberOfLines: numberOfLines)
-    }
-
     open override func drawText(in rect: CGRect) {
         var contentRect = rect.inset(by: contentEdgeInsets)
         // 与单行换行模式下的系统绘制行为保持一致，避免上下边距导致文字裁切
