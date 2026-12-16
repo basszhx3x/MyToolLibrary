@@ -115,8 +115,10 @@ open class ChimpionTableViewCell: UITableViewCell {
     /// 初始化时调用，两个 designated initializer 都会触发（对齐 didInitializeWithStyle:）。
     @objc open func didInitialize(with style: UITableViewCell.CellStyle) {}
 
-    /// 设置 cell 外观，在 cellForRow 中调用。默认实现更新 cellPosition（对齐 updateCellAppearanceWithIndexPath:）。
-    @objc open func updateCellAppearance(with indexPath: IndexPath?) {
+    /// 设置 cell 外观，在 cellForRow 中调用。默认实现更新 cellPosition。
+    /// 对齐较新 QMUI 版本将 updateCellAppearanceWithIndexPath: 重命名为 updateAppearanceWithIndexPath:，
+    /// Swift 导入为 updateAppearance(with:)。
+    @objc open func updateAppearance(with indexPath: IndexPath?) {
         guard let indexPath, let tableView = parentTableView else {
             cellPosition = .isolated
             return
@@ -131,6 +133,11 @@ open class ChimpionTableViewCell: UITableViewCell {
         } else {
             cellPosition = .middle
         }
+    }
+
+    /// 兼容旧名：转发到 updateAppearance(with:)。
+    @objc open func updateCellAppearance(with indexPath: IndexPath?) {
+        updateAppearance(with: indexPath)
     }
 
     // MARK: - 布局
