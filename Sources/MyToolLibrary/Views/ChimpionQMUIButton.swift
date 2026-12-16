@@ -169,41 +169,43 @@ open class ChimpionQMUIButton: UIButton {
         let imageSize = resolvedImageSize()
         let titleSize = currentTitleSize(for: contentRect.size, imageSize: imageSize)
         let subtitleSize = currentSubtitleSize(for: contentRect.size)
-
         let showSubtitle = customSubtitleLabel.superview != nil && subtitleSize.width > 0 && subtitleSize.height > 0
-        let textSize = CGSize(
-            width: max(titleSize.width, showSubtitle ? subtitleSize.width : 0),
-            height: titleSize.height + (showSubtitle ? subtitleEdgeInsets.top + subtitleSize.height + subtitleEdgeInsets.bottom : 0)
-        )
 
-        // 单文本（无图片、无副标题）：占满内容区并强制水平居中。
-        // 避免 titleLabel.sizeThatFits 返回容器全宽时，若外部把 textAlignment 改成 .left 导致文字贴左。
-        if imageSize.width == 0 && imageSize.height == 0 && !showSubtitle {
-            titleLabel?.frame = contentRect
-            titleLabel?.textAlignment = .center
-            imageView?.frame = .zero
-            return
-        }
+        // 文本块（主标题 + 可选副标题）作为一个整体参与图文布局。
+        let textBlockWidth = max(titleSize.width, showSubtitle ? subtitleSize.width : 0)
+        let textBlockHeight = titleSize.height + (showSubtitle ? subtitleEdgeInsets.top + subtitleSize.height + subtitleEdgeInsets.bottom : 0)
+        let textBlockSize = CGSize(width: textBlockWidth, height: textBlockHeight)
 
+        let imageFrame: CGRect
+        let textFrame: CGRect
         switch imagePosition {
         case .left:
-            layoutHorizontally(contentRect: contentRect, imageSize: imageSize, textSize: textSize, imageFirst: true)
+            (imageFrame, textFrame) = horizontalFrames(contentRect: contentRect, imageSize: imageSize, textSize: textBlockSize, imageFirst: true)
         case .right:
-            layoutHorizontally(contentRect: contentRect, imageSize: imageSize, textSize: textSize, imageFirst: false)
+            (imageFrame, textFrame) = horizontalFrames(contentRect: contentRect, imageSize: imageSize, textSize: textBlockSize, imageFirst: false)
         case .top:
-            layoutVertically(contentRect: contentRect, imageSize: imageSize, textSize: textSize, imageFirst: true)
+            (imageFrame, textFrame) = verticalFrames(contentRect: contentRect, imageSize: imageSize, textSize: textBlockSize, imageFirst: true)
         case .bottom:
-            layoutVertically(contentRect: contentRect, imageSize: imageSize, textSize: textSize, imageFirst: false)
+            (imageFrame, textFrame) = verticalFrames(contentRect: contentRect, imageSize: imageSize, textSize: textBlockSize, imageFirst: false)
         }
 
+        // 主标题只占文本块顶部（真实高度），避免与副标题重叠导致整体看着不居中
+        titleLabel?.frame = CGRect(x: textFrame.minX, y: textFrame.minY, width: textBlockWidth, height: titleSize.height)
+        titleLabel?.textAlignment = .center
+
+        // 副标题紧随主标题下方，水平居中于文本块
         if showSubtitle {
-            let titleFrame = titleLabel?.frame ?? .zero
             customSubtitleLabel.frame = CGRect(
-                x: contentRect.midX - subtitleSize.width / 2 + subtitleEdgeInsets.left,
-                y: titleFrame.maxY + subtitleEdgeInsets.top,
-                width: subtitleSize.width,
+                x: textFrame.minX,
+                y: textFrame.minY + titleSize.height + subtitleEdgeInsets.top,
+                width: textBlockWidth,
                 height: subtitleSize.height
             )
+            customSubtitleLabel.textAlignment = .center
+        }
+
+        if imageSize.width > 0, imageSize.height > 0 {
+            imageView?.frame = imageFrame
         }
 
         clampImageViewFrame(in: contentRect)
@@ -279,38 +281,44 @@ open class ChimpionQMUIButton: UIButton {
 
     // MARK: - 布局实现
 
-    private func layoutHorizontally(contentRect: CGRect, imageSize: CGSize, textSize: CGSize, imageFirst: Bool) {
+    /// 水平排布图片与文本块，返回 (图片 frame, 文本块 frame)。
+    /// 水平起点依据 contentHorizontalAlignment，保留调用方设置的左/右/居中对齐意图。
+    private func horizontalFrames(contentRect: CGRect, imageSize: CGSize, textSize: CGSize, imageFirst: Bool) -> (CGRect, CGRect) {
         let gap = imageSize.width > 0 && textSize.width > 0 ? spacingBetweenImageAndTitle : 0
         let totalWidth = imageSize.width + gap + textSize.width
-        let startX = contentRect.minX + max((contentRect.width - totalWidth) / 2, 0)
+
+        let startX: CGFloat
+        switch contentHorizontalAlignment {
+        case .left, .leading:
+            startX = contentRect.minX
+        case .right, .trailing:
+            startX = contentRect.maxX - totalWidth
+        default:
+            startX = contentRect.minX + max((contentRect.width - totalWidth) / 2, 0)
+        }
         let centerY = contentRect.midY
 
-        // imageFirst 决定图片在左还是右（.left 图片在前，.right 图片在后）
         let imageX = imageFirst ? startX : startX + textSize.width + gap
         let titleX = imageFirst ? startX + imageSize.width + gap : startX
 
         let imageFrame = CGRect(x: imageX, y: centerY - imageSize.height / 2, width: imageSize.width, height: imageSize.height)
-        let titleFrame = CGRect(x: titleX, y: centerY - textSize.height / 2, width: textSize.width, height: textSize.height)
-
-        imageView?.frame = imageFrame
-        titleLabel?.frame = titleFrame
+        let textFrame = CGRect(x: titleX, y: centerY - textSize.height / 2, width: textSize.width, height: textSize.height)
+        return (imageFrame, textFrame)
     }
 
-    private func layoutVertically(contentRect: CGRect, imageSize: CGSize, textSize: CGSize, imageFirst: Bool) {
+    /// 垂直排布图片与文本块，返回 (图片 frame, 文本块 frame)。
+    private func verticalFrames(contentRect: CGRect, imageSize: CGSize, textSize: CGSize, imageFirst: Bool) -> (CGRect, CGRect) {
         let gap = imageSize.height > 0 && textSize.height > 0 ? spacingBetweenImageAndTitle : 0
         let totalHeight = imageSize.height + gap + textSize.height
         let startY = contentRect.minY + max((contentRect.height - totalHeight) / 2, 0)
         let centerX = contentRect.midX
 
-        // imageFirst 决定图片在上还是下（.top 图片在前，.bottom 图片在后）
         let imageY = imageFirst ? startY : startY + textSize.height + gap
         let titleY = imageFirst ? startY + imageSize.height + gap : startY
 
         let imageFrame = CGRect(x: centerX - imageSize.width / 2, y: imageY, width: imageSize.width, height: imageSize.height)
-        let titleFrame = CGRect(x: centerX - textSize.width / 2, y: titleY, width: textSize.width, height: textSize.height)
-
-        imageView?.frame = imageFrame
-        titleLabel?.frame = titleFrame
+        let textFrame = CGRect(x: centerX - textSize.width / 2, y: titleY, width: textSize.width, height: textSize.height)
+        return (imageFrame, textFrame)
     }
 
     private func clampImageViewFrame(in contentRect: CGRect) {
