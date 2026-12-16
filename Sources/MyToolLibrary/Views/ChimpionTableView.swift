@@ -97,17 +97,23 @@ open class ChimpionTableViewCell: UITableViewCell {
         didInitialize(with: .default)
     }
 
-    /// 对齐 QMUITableViewCell 的首选初始化方法。
-    public convenience init(for tableView: UITableView?,
-                            style: UITableViewCell.CellStyle,
-                            reuseIdentifier: String) {
-        self.init(style: style, reuseIdentifier: reuseIdentifier)
+    /// 对齐 QMUITableViewCell 的首选初始化方法（OC: initForTableView:withStyle:reuseIdentifier:）。
+    /// 必须是 designated init?，业务子类才能用 `override init?(for:withStyle:reuseIdentifier:)` 重写。
+    public init?(for tableView: UITableView?,
+                 withStyle style: UITableViewCell.CellStyle,
+                 reuseIdentifier: String) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        currentCellStyle = style
         self.parentTableView = tableView
+        didInitialize(with: style)
     }
 
-    /// 对齐 QMUITableViewCell 的简化初始化方法。
-    public convenience init(for tableView: UITableView?, reuseIdentifier: String) {
-        self.init(for: tableView, style: .default, reuseIdentifier: reuseIdentifier)
+    /// 对齐 QMUITableViewCell 的简化初始化方法（OC: initForTableView:withReuseIdentifier:）。
+    public init?(for tableView: UITableView?, withReuseIdentifier reuseIdentifier: String) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        currentCellStyle = .default
+        self.parentTableView = tableView
+        didInitialize(with: .default)
     }
 
     // MARK: - 子类 hooks（对齐 QMUISubclassingHooks）
