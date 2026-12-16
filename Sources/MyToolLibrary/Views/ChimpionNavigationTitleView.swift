@@ -191,8 +191,10 @@ open class ChimpionNavigationTitleView: UIControl {
         super.touchesEnded(touches, with: event)
         // 仅当自身可交互时响应点击（与 QMUI 行为一致）
         if isUserInteractionEnabled, let touch = touches.first, bounds.contains(touch.location(in: self)) {
-            isActive.toggle()
-            delegate?.didTouch(self, isActive: isActive)
+            // 与 QMUI handleTouchTitleViewEvent 时序一致：先回调 didTouch 传入目标状态，再切换 active 触发 didChangedActive
+            let nextActive = !_active
+            delegate?.didTouch(self, isActive: nextActive)
+            setActive(nextActive)
         }
     }
 
