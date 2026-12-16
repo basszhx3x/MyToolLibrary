@@ -10,7 +10,7 @@ import UIKit
     /// 若业务在此返回 false，则输入被拦截，且不会触发 `textField(_:didPreventTextChangeInRange:replacementString:)`。
     @objc optional func textField(_ textField: ChimpionTextField,
                                   shouldChangeCharactersIn range: NSRange,
-                                  replacementString string: String?,
+                                  replacementString string: String,
                                   originalValue: Bool) -> Bool
 
     /// 配合 `maximumTextLength` 使用，在输入文字超过限制被截断时回调。
