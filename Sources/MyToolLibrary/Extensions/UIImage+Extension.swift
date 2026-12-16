@@ -59,6 +59,45 @@ public extension UIImage {
         }
     }
     
+    /// 在限定尺寸内等比缩放图片（aspect fit），保持宽高比并居中绘制
+    /// 与 `resize(to:)` 不同，本方法不会拉伸图片
+    /// - Parameter limitedSize: 限定尺寸
+    /// - Returns: 缩放后的图片，尺寸不会超过 limitedSize
+    func resized(inLimitedSize limitedSize: CGSize) -> UIImage? {
+        guard limitedSize.width > 0, limitedSize.height > 0, size.width > 0, size.height > 0 else {
+            return nil
+        }
+        if CGSize(width: flatSpecificScale(size.width), height: flatSpecificScale(size.height)) == limitedSize {
+            return self
+        }
+        
+        let horizontalRatio = limitedSize.width / size.width
+        let verticalRatio = limitedSize.height / size.height
+        let ratio = min(horizontalRatio, verticalRatio)
+        let resizedSize = CGSize(width: flatSpecificScale(size.width * ratio),
+                                 height: flatSpecificScale(size.height * ratio))
+        let contextSize = CGSize(width: min(limitedSize.width, resizedSize.width),
+                                 height: min(limitedSize.height, resizedSize.height))
+        let drawingRect = CGRect(x: (contextSize.width - resizedSize.width) / 2,
+                                 y: (contextSize.height - resizedSize.height) / 2,
+                                 width: resizedSize.width,
+                                 height: resizedSize.height)
+        
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: contextSize, format: format)
+        return renderer.image { _ in
+            self.draw(in: drawingRect)
+        }
+    }
+    
+    /// 将像素值按当前 scale 取整，避免绘制出小数像素
+    private func flatSpecificScale(_ value: CGFloat) -> CGFloat {
+        guard scale > 0 else { return value }
+        return (value * scale).rounded() / scale
+    }
+    
     /// 裁剪图片
     /// - Parameter rect: 裁剪区域（相对于图片坐标系）
     /// - Returns: 裁剪后的图片
