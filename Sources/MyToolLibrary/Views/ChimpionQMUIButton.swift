@@ -176,6 +176,15 @@ open class ChimpionQMUIButton: UIButton {
             height: titleSize.height + (showSubtitle ? subtitleEdgeInsets.top + subtitleSize.height + subtitleEdgeInsets.bottom : 0)
         )
 
+        // 单文本（无图片、无副标题）：占满内容区并强制水平居中。
+        // 避免 titleLabel.sizeThatFits 返回容器全宽时，若外部把 textAlignment 改成 .left 导致文字贴左。
+        if imageSize.width == 0 && imageSize.height == 0 && !showSubtitle {
+            titleLabel?.frame = contentRect
+            titleLabel?.textAlignment = .center
+            imageView?.frame = .zero
+            return
+        }
+
         switch imagePosition {
         case .left:
             layoutHorizontally(contentRect: contentRect, imageSize: imageSize, textSize: textSize, imageFirst: true)
