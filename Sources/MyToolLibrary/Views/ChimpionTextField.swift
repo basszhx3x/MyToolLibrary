@@ -85,10 +85,13 @@ open class ChimpionTextField: UITextField {
     /// 业务侧设置的 delegate（弱引用）。
     private weak var userDelegate: UITextFieldDelegate?
 
-    /// 覆写 delegate：系统始终只看到内部 proxy；业务赋值保存到 userDelegate 由 proxy 转发。
+    /// 覆写 delegate：系统始终只看到内部 proxy；业务赋值同时同步给 proxy，由 proxy 转发未处理的方法。
     open override var delegate: UITextFieldDelegate? {
-        get { proxy }
-        set { userDelegate = newValue }
+        get { userDelegate }
+        set {
+            userDelegate = newValue
+            proxy.userDelegate = newValue
+        }
     }
 
     // MARK: - Init
@@ -365,12 +368,7 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate 
                         countingNonASCIICharacterAsTwo: field.shouldCountingNonASCIICharacterAsTwo
                     )
                     if field.length(of: allowedText) <= substringLength {
-                        let shouldChange = chimpionDelegate?.textField?(
-                            field,
-                            shouldChangeCharactersIn: range,
-                            replacementString: allowedText,
-                            originalValue: true
-                        ) ?? true
+                        let shouldChange = askDelegateForSingleRangeChange(field: field, range: range, replacementString: allowedText)
                         if !shouldChange {
                             return false
                         }
@@ -395,12 +393,13 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate 
     }
 
     private func askDelegateForSingleRangeChange(field: ChimpionTextField, range: NSRange, replacementString string: String) -> Bool {
-        if let result = chimpionDelegate?.textField?(
-            field,
-            shouldChangeCharactersIn: range,
-            replacementString: string,
-            originalValue: true
-        ) {
+        // 优先使用 QMUI 风格的 originalValue 回调
+        if let delegate = chimpionDelegate, delegate.responds(to: NSSelectorFromString("textField:shouldChangeCharactersInRange:replacementString:originalValue:")),
+           let result = delegate.textField?(field, shouldChangeCharactersIn: range, replacementString: string, originalValue: true) {
+            return result
+        }
+        // 业务只实现了系统标准回调时，同样转发过去（如 SwiftUI Coordinator）
+        if let result = userDelegate?.textField?(field, shouldChangeCharactersIn: range, replacementString: string) {
             return result
         }
         return true
@@ -490,13 +489,8 @@ private final class ChimpionTextFieldProxy: NSObject, ChimpionTextFieldDelegate 
             return result
         }
         // 业务仍使用单区间回调时降级到首个区间询问
-        if let first = ranges.first, let result = chimpionDelegate?.textField?(
-            field,
-            shouldChangeCharactersIn: first,
-            replacementString: string,
-            originalValue: true
-        ) {
-            return result
+        if let first = ranges.first {
+            return askDelegateForSingleRangeChange(field: field, range: first, replacementString: string)
         }
         return true
     }
