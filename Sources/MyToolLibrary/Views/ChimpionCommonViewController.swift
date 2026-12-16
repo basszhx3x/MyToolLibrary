@@ -104,10 +104,13 @@ open class ChimpionCommonViewController: UIViewController {
         supportedOrientationMask
     }
 
-    // MARK: - 手势返回（供子类 override，等价于 UINavigationController+QMUI 的同名方法）
-
-    /// 自定义 leftBarButtonItem 后是否强制恢复系统手势返回，默认 false。
-    @objc open func forceEnableInteractivePopGestureRecognizer() -> Bool { false }
+    // MARK: - 手势返回
+    //
+    // 注意：不在此声明 forceEnableInteractivePopGestureRecognizer()。
+    // 该方法由 QMUIKit 的 UINavigationController (QMUI) 分类提供，配合 QMUINavigationController
+    // 的手势返回机制使用（内部通过 respondsToSelector + 直接调用读取）。若在此重复声明，
+    // 子类 override 时会同时看到「本基类声明」和「QMUI 分类声明」两个超类声明，
+    // 触发 “cannot override more than one superclass declaration” 编译错误。
 
     // MARK: - 空界面接口（对齐 QMUICommonViewController）
 
