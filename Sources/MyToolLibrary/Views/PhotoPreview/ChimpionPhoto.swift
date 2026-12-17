@@ -18,17 +18,17 @@ public struct ChimpionPhoto {
     /// 网络图片地址（image 为 nil 时用 Kingfisher 加载）
     public var url: URL?
 
-    init(image: UIImage) {
+    public init(image: UIImage) {
         self.image = image
         self.url = nil
     }
 
-    init(url: URL) {
+    public init(url: URL) {
         self.image = nil
         self.url = url
     }
 
-    init(urlString: String) {
+    public init(urlString: String) {
         self.image = nil
         self.url = URL(string: urlString)
     }
