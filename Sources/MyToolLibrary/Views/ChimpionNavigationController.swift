@@ -24,6 +24,7 @@ open class ChimpionNavigationController: UINavigationController {
 
     open override func viewDidLoad() {
         super.viewDidLoad()
+        ChimpionConfiguration.shared.apply(to: navigationBar)
         if delegate == nil {
             delegate = chimpionDelegator
         }

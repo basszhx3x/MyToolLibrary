@@ -54,6 +54,9 @@ open class ChimpionCommonViewController: UIViewController {
         // 与 QMUI didInitialize 一致：创建 titleView 并挂到导航栏（storyboard 可能已带 self.title）
         let titleView = ChimpionNavigationTitleView()
         titleView.title = self.title
+        if let titleColor = ChimpionConfiguration.shared.navBarTitleColor {
+            titleView.titleLabel.textColor = titleColor
+        }
         self.titleView = titleView
         navigationItem.titleView = titleView
         // 动态字体变化通知
