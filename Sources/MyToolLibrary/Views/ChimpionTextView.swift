@@ -207,10 +207,11 @@ open class ChimpionTextView: UITextView {
             containerInset.right = max(containerInset.right, 0)
         }
         let adjusted = adjustedContentInset
+        // lineFragmentPadding 只作用于水平方向，与 QMUI 的 allInsets 保持一致
         return UIEdgeInsets(
-            top: containerInset.top + placeholderMargins.top + padding + adjusted.top,
+            top: containerInset.top + placeholderMargins.top + adjusted.top,
             left: containerInset.left + placeholderMargins.left + padding + adjusted.left,
-            bottom: containerInset.bottom + placeholderMargins.bottom + padding + adjusted.bottom,
+            bottom: containerInset.bottom + placeholderMargins.bottom + adjusted.bottom,
             right: containerInset.right + placeholderMargins.right + padding + adjusted.right
         )
     }
@@ -228,7 +229,8 @@ open class ChimpionTextView: UITextView {
         guard limitWidth > 0, limitHeight > 0 else { return .zero }
 
         var labelSize = placeholderLabel.sizeThatFits(CGSize(width: limitWidth, height: limitHeight))
-        if limitWidth == .greatestFiniteMagnitude || limitWidth.isInfinite {
+        // 宽高无约束（sizeThatFits 传入 CGSizeZero / 超大值）时取 label 实际内容宽度
+        if size.width >= CGFloat.greatestFiniteMagnitude / 2 || limitWidth >= CGFloat.greatestFiniteMagnitude / 2 || limitWidth.isInfinite {
             labelSize.width = min(limitWidth, labelSize.width)
         } else {
             labelSize.width = limitWidth
@@ -257,22 +259,31 @@ open class ChimpionTextView: UITextView {
 
     open override var text: String? {
         didSet {
-            if shouldResponseToProgrammaticallyTextChanges, oldValue != text {
-                fireProgrammaticTextChangeIfNeeded()
-            }
+            guard shouldResponseToProgrammaticallyTextChanges, (oldValue ?? "") != (text ?? "") else { return }
+            fireProgrammaticTextChangeIfNeeded()
         }
     }
 
     open override var attributedText: NSAttributedString? {
         didSet {
-            if shouldResponseToProgrammaticallyTextChanges, oldValue != attributedText {
-                fireProgrammaticTextChangeIfNeeded()
-            }
+            guard shouldResponseToProgrammaticallyTextChanges, (oldValue?.string ?? "") != (attributedText?.string ?? "") else { return }
+            fireProgrammaticTextChangeIfNeeded()
         }
+    }
+
+    /// 最近一次派发文字变化事件时的文本（空串与 nil 视为同一状态），用于避免 text 与 attributedText 两个 setter 重复派发。
+    private var lastFiredText: String?
+
+    private func normalizedTextForNotification() -> String? {
+        let current = text ?? ""
+        return current.isEmpty ? nil : current
     }
 
     private func fireProgrammaticTextChangeIfNeeded() {
         guard !isSettingTextByShouldChange else { return }
+        let normalized = normalizedTextForNotification()
+        guard normalized != lastFiredText else { return }
+        lastFiredText = normalized
         userDelegate?.textViewDidChange?(self)
         NotificationCenter.default.post(name: UITextView.textDidChangeNotification, object: self)
     }
@@ -281,10 +292,10 @@ open class ChimpionTextView: UITextView {
         isSettingTextByShouldChange = true
         self.text = text
         isSettingTextByShouldChange = false
-        if !shouldResponseToProgrammaticallyTextChanges {
-            userDelegate?.textViewDidChange?(self)
-            NotificationCenter.default.post(name: UITextView.textDidChangeNotification, object: self)
-        }
+        // 无论 shouldResponseToProgrammaticallyTextChanges 与否，截断后都需要通知业务并重新计算高度（与 QMUI 一致）
+        lastFiredText = normalizedTextForNotification()
+        userDelegate?.textViewDidChange?(self)
+        NotificationCenter.default.post(name: UITextView.textDidChangeNotification, object: self)
     }
 
     // MARK: - Layout
@@ -390,6 +401,8 @@ open class ChimpionTextView: UITextView {
         if placeholder?.isEmpty == false {
             updatePlaceholderLabelHidden()
         }
+        // 同步最近文本，避免后续程序设置相同文本时重复派发
+        lastFiredText = normalizedTextForNotification()
 
         // 系统三指撤销/重做在达到最大长度限制时可能引发 crash
         if maximumTextLength < Int.max, undoManager?.isUndoing == true || undoManager?.isRedoing == true {
@@ -404,7 +417,10 @@ open class ChimpionTextView: UITextView {
                 countingNonASCIICharacterAsTwo: shouldCountingNonASCIICharacterAsTwo
             )
             let replacementText = (currentText as NSString).substring(from: finalText.utf16.count)
+            isSettingTextByShouldChange = true
             text = finalText
+            isSettingTextByShouldChange = false
+            lastFiredText = normalizedTextForNotification()
             if ChimpionTextViewProxy.delegate(userDelegate, respondsTo: #selector(ChimpionTextViewDelegate.textView(_:didPreventTextChangeInRange:replacementText:))),
                let chimpionDelegate = userDelegate as? ChimpionTextViewDelegate {
                 chimpionDelegate.textView?(self, didPreventTextChangeInRange: selectedRange, replacementText: replacementText)
